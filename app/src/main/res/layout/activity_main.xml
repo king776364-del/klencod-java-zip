@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:padding="16dp">
+
+    <TextView
+        android:id="@+id/tvDeviceInfo"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="الجهاز: جاري الفحص..."
+        android:textSize="14sp"
+        android:paddingBottom="6dp" />
+
+    <TextView
+        android:id="@+id/tvRootStatus"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="حالة الروت: جاري الفحص..."
+        android:textSize="16sp"
+        android:textStyle="bold"
+        android:paddingBottom="10dp" />
+
+    <CheckBox
+        android:id="@+id/cbIncludeSuper"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="تضمين قسم super (النظام الكامل)"
+        android:checked="true" />
+
+    <CheckBox
+        android:id="@+id/cbIncludeMeta"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="تضمين ملف معلومات الجهاز ومخطط الأقسام (device_info.txt)"
+        android:checked="true" />
+
+    <CheckBox
+        android:id="@+id/cbFastStore"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="وضع التوربو الفائق للضغط (حفظ سريع جداً بدون ضغط بطيء)"
+        android:checked="true" />
+
+    <Button
+        android:id="@+id/btnStartDump"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:text="استخراج الروم بسرعة توربو وضغطه ZIP" />
+
+    <ProgressBar
+        android:id="@+id/progressBar"
+        style="?android:attr/progressBarStyleHorizontal"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:indeterminate="true"
+        android:visibility="gone" />
+
+    <ScrollView
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:layout_marginTop="10dp"
+        android:background="#121212"
+        android:padding="8dp">
+
+        <TextView
+            android:id="@+id/tvLog"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:fontFamily="monospace"
+            android:textColor="#00E676"
+            android:textSize="12sp"
+            android:text="وضع التوربو جاهز لأقصى سرعة...
+" />
+    </ScrollView>
+
+</LinearLayout>
