@@ -1,20 +1,16 @@
 package com.alhatami.romdumper;
 
-import android.content.Intent;
-import android.net.Uri;
+import android.app.Activity;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
-import android.os.StatFs;
-import android.provider.Settings;
+import android.text.TextUtils;
 import android.view.View;
 import android.widget.Button;
 import android.widget.CheckBox;
+import android.widget.EditText;
 import android.widget.ProgressBar;
 import android.widget.TextView;
-import android.widget.Toast;
-
-import androidx.appcompat.app.AppCompatActivity;
 
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
@@ -23,405 +19,382 @@ import java.io.DataOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
-import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
-public class MainActivity extends AppCompatActivity {
+public class MainActivity extends Activity {
 
-    private TextView tvDeviceInfo, tvRootStatus, tvLog;
-    private CheckBox cbIncludeSuper, cbIncludeMeta, cbFastStore;
+    private EditText etOutputDir;
+    private EditText etThreads;
+    private CheckBox cbTurboStore;
+    private CheckBox cbCreateZip;
     private Button btnStartDump;
     private ProgressBar progressBar;
-    private boolean hasRoot = false;
+    private TextView tvStatus;
+    private TextView tvLog;
 
-    private final List<String> EXCLUDED_PARTITIONS = Arrays.asList(
-            "userdata", "cache"
-    );
+    private volatile boolean isRunning = false;
+    private ExecutorService dumpExecutor;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
 
-        tvDeviceInfo = findViewById(R.id.tvDeviceInfo);
-        tvRootStatus = findViewById(R.id.tvRootStatus);
-        tvLog = findViewById(R.id.tvLog);
-        cbIncludeSuper = findViewById(R.id.cbIncludeSuper);
-        cbIncludeMeta = findViewById(R.id.cbIncludeMeta);
-        cbFastStore = findViewById(R.id.cbFastStore);
+        etOutputDir = findViewById(R.id.etOutputDir);
+        etThreads = findViewById(R.id.etThreads);
+        cbTurboStore = findViewById(R.id.cbTurboStore);
+        cbCreateZip = findViewById(R.id.cbCreateZip);
         btnStartDump = findViewById(R.id.btnStartDump);
         progressBar = findViewById(R.id.progressBar);
+        tvStatus = findViewById(R.id.tvStatus);
+        tvLog = findViewById(R.id.tvLog);
 
-        cbIncludeSuper.setChecked(true);
-        cbIncludeMeta.setChecked(true);
-        cbFastStore.setChecked(true);
-
-        String devSummary = "الجهاز: " + Build.MANUFACTURER + " " + Build.MODEL + " (" + Build.DEVICE + ") | Android " + Build.VERSION.RELEASE;
-        tvDeviceInfo.setText(devSummary);
-
-        checkStoragePermission();
-        checkRootAccess();
+        File defaultOut = new File(Environment.getExternalStorageDirectory(), "RomDump");
+        etOutputDir.setText(defaultOut.getAbsolutePath());
+        etThreads.setText("4");
+        cbTurboStore.setChecked(true);
+        cbCreateZip.setChecked(true);
 
         btnStartDump.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                if (!hasRoot) {
-                    Toast.makeText(MainActivity.this, "فعّل الروت المؤقت وامنح الصلاحية في KernelSU أولاً", Toast.LENGTH_LONG).show();
-                    checkRootAccess();
-                    return;
+                if (!isRunning) {
+                    startDumpProcess();
+                } else {
+                    appendLog("Process is already running...");
                 }
-                startTurboDumpProcess(
-                        cbIncludeSuper.isChecked(),
-                        cbIncludeMeta.isChecked(),
-                        cbFastStore.isChecked()
-                );
             }
         });
     }
 
-    private void checkStoragePermission() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            if (!Environment.isExternalStorageManager()) {
-                try {
-                    Intent intent = new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION);
-                    intent.setData(Uri.parse("package:" + getPackageName()));
-                    startActivity(intent);
-                } catch (Exception e) {
-                    Intent intent = new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION);
-                    startActivity(intent);
-                }
-            }
+    private void startDumpProcess() {
+        final String outDirPath = etOutputDir.getText().toString().trim();
+        if (TextUtils.isEmpty(outDirPath)) {
+            appendLog("Error: Output directory cannot be empty.");
+            return;
         }
-    }
 
-    private long getAvailableGB(File path) {
-        StatFs stat = new StatFs(path.getPath());
-        long bytesAvailable = stat.getAvailableBytes();
-        return bytesAvailable / (1024L * 1024L * 1024L);
-    }
+        int threadCount = 4;
+        try {
+            threadCount = Integer.parseInt(etThreads.getText().toString().trim());
+            if (threadCount < 1) {
+                threadCount = 1;
+            } else if (threadCount > 16) {
+                threadCount = 16;
+            }
+        } catch (NumberFormatException e) {
+            threadCount = 4;
+        }
 
-    private void checkRootAccess() {
+        final int finalThreads = threadCount;
+        final boolean turboStore = cbTurboStore.isChecked();
+        final boolean createZip = cbCreateZip.isChecked();
+
+        isRunning = true;
+        setUiRunning(true);
+        tvLog.setText("");
+        updateStatus("Checking root access...");
+        appendLog("Starting ROM dump task...");
+
         new Thread(new Runnable() {
             @Override
             public void run() {
-                String result = runRootCommand("id");
-                hasRoot = result != null && result.contains("uid=0");
-                runOnUiThread(new Runnable() {
-                    @Override
-                    public void run() {
-                        if (hasRoot) {
-                            tvRootStatus.setText("حالة الروت: متصل (Root uid=0 - Turbo Ready)");
-                            appendLog("[+] صلاحية Root مفعلة (uid=0).");
-                        } else {
-                            tvRootStatus.setText("حالة الروت: غير مفعل (تحقق من مدير الروت)");
-                            appendLog("[-] لم يتم الحصول على صلاحية Root.");
+                try {
+                    String rootCheck = runRootCommand("id");
+                    if (rootCheck == null || !rootCheck.contains("uid=0")) {
+                        appendLog("Error: Root privileges (uid=0) not available.");
+                        updateStatus("Root check failed");
+                        finishProcess();
+                        return;
+                    }
+                    appendLog("Root access confirmed (uid=0).");
+
+                    String partsDir = findPartitionsDirectory();
+                    if (partsDir == null) {
+                        appendLog("Error: Could not locate /dev/block/by-name or /dev/block/bootdevice/by-name.");
+                        updateStatus("Partition path not found");
+                        finishProcess();
+                        return;
+                    }
+                    appendLog("Using partitions directory: " + partsDir);
+
+                    List<String> partitions = listPartitions(partsDir);
+                    if (partitions.isEmpty()) {
+                        appendLog("Error: No partitions found inside " + partsDir);
+                        updateStatus("No partitions found");
+                        finishProcess();
+                        return;
+                    }
+                    appendLog("Found " + partitions.size() + " partitions.");
+
+                    String timestamp = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
+                    File sessionDir = new File(outDirPath, "dump_" + Build.DEVICE + "_" + timestamp);
+                    if (!sessionDir.exists() && !sessionDir.mkdirs()) {
+                        String mkdirRes = runRootCommand("mkdir -p \"" + sessionDir.getAbsolutePath() + "\" && chmod 777 \"" + sessionDir.getAbsolutePath() + "\"");
+                        if (mkdirRes == null && !sessionDir.exists()) {
+                            appendLog("Error: Failed to create output directory: " + sessionDir.getAbsolutePath());
+                            updateStatus("Output directory error");
+                            finishProcess();
+                            return;
                         }
                     }
-                });
+
+                    writeDeviceMetadata(sessionDir, partsDir, partitions.size());
+
+                    dumpExecutor = Executors.newFixedThreadPool(finalThreads);
+                    List<Future<?>> futures = new ArrayList<Future<?>>();
+                    final int total = partitions.size();
+                    final int[] completed = new int[]{0};
+
+                    for (final String partName : partitions) {
+                        Future<?> f = dumpExecutor.submit(new Runnable() {
+                            @Override
+                            public void run() {
+                                String sourcePath = partsDir + "/" + partName;
+                                File outImg = new File(sessionDir, partName + ".img");
+                                String cmd = "dd if=\"" + sourcePath + "\" of=\"" + outImg.getAbsolutePath() + "\" bs=8M 2>/dev/null || dd if=\"" + sourcePath + "\" of=\"" + outImg.getAbsolutePath() + "\" bs=4M";
+                                runRootCommand(cmd);
+                                runRootCommand("chmod 666 \"" + outImg.getAbsolutePath() + "\"");
+
+                                synchronized (completed) {
+                                    completed[0]++;
+                                    final int done = completed[0];
+                                    runOnUiThread(new Runnable() {
+                                        @Override
+                                        public void run() {
+                                            progressBar.setIndeterminate(false);
+                                            progressBar.setMax(total);
+                                            progressBar.setProgress(done);
+                                            tvStatus.setText("Dumping partitions: " + done + " / " + total);
+                                        }
+                                    });
+                                }
+                                appendLog("Dumped: " + partName + ".img");
+                            }
+                        });
+                        futures.add(f);
+                    }
+
+                    for (Future<?> f : futures) {
+                        f.get();
+                    }
+
+                    if (createZip) {
+                        updateStatus("Creating ZIP archive...");
+                        File zipFile = new File(outDirPath, sessionDir.getName() + ".zip");
+                        createZipArchive(sessionDir, zipFile, turboStore);
+                        appendLog("ZIP created: " + zipFile.getAbsolutePath());
+                    }
+
+                    updateStatus("Dump completed successfully.");
+                    appendLog("All tasks finished.");
+                } catch (Exception e) {
+                    appendLog("Exception: " + e.getMessage());
+                    updateStatus("Process failed");
+                } finally {
+                    if (dumpExecutor != null) {
+                        dumpExecutor.shutdownNow();
+                    }
+                    finishProcess();
+                }
             }
         }).start();
     }
 
-    private String detectPartitionsDirectory() {
-        String[] candidates = {
+    private String findPartitionsDirectory() {
+        String[] candidates = new String[]{
                 "/dev/block/by-name",
                 "/dev/block/bootdevice/by-name",
-                "/dev/block/platform/bootdevice/by-name"
+                "/dev/block/platform/soc/by-name"
         };
         for (String path : candidates) {
-            String check = runRootCommand("[ -d "" + path + "" ] && ls "" + path + "" | head -n 1");
+            String check = runRootCommand("[ -d \"" + path + "\" ] && ls -L \"" + path + "\" | head -n 1");
             if (check != null && !check.trim().isEmpty()) {
                 return path;
             }
         }
-
-        String found = runRootCommand("find /dev/block -maxdepth 5 -name by-name -type d 2>/dev/null | head -n 1");
-        if (found != null && !found.trim().isEmpty()) {
-            return found.trim();
-        }
         return null;
     }
 
-    private void startTurboDumpProcess(final boolean includeSuper, final boolean includeMeta, final boolean fastStore) {
-        btnStartDump.setEnabled(false);
-        progressBar.setVisibility(View.VISIBLE);
-
-        new Thread(new Runnable() {
-            @Override
-            public void run() {
-                long startTimeMs = System.currentTimeMillis();
-                ExecutorService pool = Executors.newFixedThreadPool(4);
-                try {
-                    File baseDir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Full_ROM_Dump");
-                    File tempDir = new File(baseDir, "raw_parts");
-                    if (!tempDir.exists()) tempDir.mkdirs();
-
-                    long freeGB = getAvailableGB(baseDir);
-                    appendLog("[i] المساحة الحرة المتاحة: ~" + freeGB + " GB");
-                    if (includeSuper && freeGB < 10) {
-                        appendLog("[!] تحذير: قد لا تكفي المساحة الحرة إذا كان قسم super ضخماً.");
-                    }
-
-                    appendLog("[*] جاري البحث التلقائي عن مسار الأقسام...");
-                    final String partsDir = detectPartitionsDirectory();
-                    String rawList = null;
-
-                    if (partsDir != null) {
-                        appendLog("[+] تم العثور على مجلد الأقسام: " + partsDir);
-                        rawList = runRootCommand("ls -L "" + partsDir + """);
-                    } else {
-                        appendLog("[!] لم يتم العثور على by-name، استخدام /proc/partitions...");
-                        rawList = runRootCommand("awk 'NR>2 {print $4}' /proc/partitions");
-                    }
-
-                    if (rawList == null || rawList.trim().isEmpty()) {
-                        appendLog("[!] تعذر الوصول إلى أي أقسام على هذا الجهاز.");
-                        finishUI();
-                        return;
-                    }
-
-                    String[] parts = rawList.trim().split("\s+");
-                    final List<File> dumpedFiles = new ArrayList<>();
-                    final StringBuilder metaBuilder = new StringBuilder();
-                    metaBuilder.append("Manufacturer: ").append(Build.MANUFACTURER).append("
-");
-                    metaBuilder.append("Model: ").append(Build.MODEL).append("
-");
-                    metaBuilder.append("Device: ").append(Build.DEVICE).append("
-");
-                    metaBuilder.append("Product: ").append(Build.PRODUCT).append("
-");
-                    metaBuilder.append("Android Version: ").append(Build.VERSION.RELEASE).append(" (SDK ").append(Build.VERSION.SDK_INT).append(")
-");
-                    metaBuilder.append("Partitions Dir: ").append(partsDir != null ? partsDir : "/dev/block/").append("
-
-");
-
-                    File superPartFile = null;
-                    List<Future<File>> futures = new ArrayList<>();
-
-                    for (String part : parts) {
-                        if (part == null || part.trim().isEmpty()) continue;
-                        final String cleanPart = part.trim();
-                        String lower = cleanPart.toLowerCase(Locale.ROOT);
-
-                        if (EXCLUDED_PARTITIONS.contains(lower)) {
-                            appendLog("[-] استبعاد: " + cleanPart);
-                            continue;
-                        }
-
-                        if (lower.equals("super")) {
-                            if (!includeSuper) {
-                                appendLog("[-] تخطي super بناءً على اختيارك.");
-                                continue;
-                            }
-                            superPartFile = new File(tempDir, cleanPart + ".img");
-                            continue;
-                        }
-
-                        final File outImg = new File(tempDir, cleanPart + ".img");
-                        final String sourcePath = (partsDir != null) ? (partsDir + "/" + cleanPart) : ("/dev/block/" + cleanPart);
-
-                        futures.add(pool.submit(new Callable<File>() {
-                            @Override
-                            public File call() {
-                                appendLog("[⚡] سحب سريع: " + cleanPart);
-                                String cmd = "dd if="" + sourcePath + "" of="" + outImg.getAbsolutePath() + "" bs=8M 2>/dev/null || dd if="" + sourcePath + "" of="" + outImg.getAbsolutePath() + "" bs=4M";
-                                runRootCommand(cmd);
-
-                                if (outImg.exists() && outImg.length() > 0) {
-                                    long sizeMB = outImg.length() / (1024L * 1024L);
-                                    appendLog("[+] اكتمل " + cleanPart + ".img (" + sizeMB + " MB)");
-                                    synchronized (metaBuilder) {
-                                        metaBuilder.append(cleanPart).append(".img -> ").append(outImg.length()).append(" bytes
-");
-                                    }
-                                    return outImg;
-                                } else {
-                                    if (outImg.exists()) outImg.delete();
-                                    return null;
-                                }
-                            }
-                        }));
-                    }
-
-                    for (Future<File> future : futures) {
-                        File res = future.get();
-                        if (res != null) {
-                            dumpedFiles.add(res);
-                        }
-                    }
-
-                    if (superPartFile != null) {
-                        String superSource = (partsDir != null) ? (partsDir + "/super") : "/dev/block/super";
-                        appendLog("[⚡⚡] جاري سحب قسم super الضخم بأقصى سرعة (bs=16M)...");
-                        String superCmd = "dd if="" + superSource + "" of="" + superPartFile.getAbsolutePath() + "" bs=16M 2>/dev/null || dd if="" + superSource + "" of="" + superPartFile.getAbsolutePath() + "" bs=8M";
-                        runRootCommand(superCmd);
-
-                        if (superPartFile.exists() && superPartFile.length() > 0) {
-                            dumpedFiles.add(superPartFile);
-                            long superMB = superPartFile.length() / (1024L * 1024L);
-                            appendLog("[+] اكتمل super.img (" + superMB + " MB)");
-                            metaBuilder.append("super.img -> ").append(superPartFile.length()).append(" bytes
-");
-                        } else {
-                            if (superPartFile.exists()) superPartFile.delete();
-                            appendLog("[!] تعذر سحب super.img");
-                        }
-                    }
-
-                    if (dumpedFiles.isEmpty()) {
-                        appendLog("[!] لم يتم استخراج أي ملفات صالحة.");
-                        finishUI();
-                        return;
-                    }
-
-                    if (includeMeta) {
-                        File metaFile = new File(tempDir, "device_info.txt");
-                        try (FileOutputStream mos = new FileOutputStream(metaFile)) {
-                            mos.write(metaBuilder.toString().getBytes(StandardCharsets.UTF_8));
-                        }
-                        if (metaFile.exists() && metaFile.length() > 0) {
-                            dumpedFiles.add(metaFile);
-                        }
-                    }
-
-                    String safeModel = Build.MODEL.replaceAll("[^a-zA-Z0-9_-]", "_");
-                    String timeStamp = new SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(new Date());
-                    File zipFile = new File(baseDir, "ROM_TURBO_" + safeModel + "_" + timeStamp + ".zip");
-                    appendLog("[⚡] جاري حزم " + dumpedFiles.size() + " ملف في ZIP بسرعة توربو: " + zipFile.getName());
-
-                    zipFilesTurbo(dumpedFiles, zipFile, fastStore);
-
-                    for (File f : dumpedFiles) {
-                        f.delete();
-                    }
-                    tempDir.delete();
-
-                    long elapsedSec = (System.currentTimeMillis() - startTimeMs) / 1000L;
-                    long zipSizeMB = zipFile.length() / (1024L * 1024L);
-                    appendLog("[✓] تم إنشاء الروم المضغوط بنجاح (" + zipSizeMB + " MB) خلال " + elapsedSec + " ثانية!");
-                    appendLog("[✓] المسار: " + zipFile.getAbsolutePath());
-
-                } catch (Exception e) {
-                    appendLog("[خطأ] " + e.getMessage());
-                } finally {
-                    pool.shutdownNow();
-                    finishUI();
-                }
+    private List<String> listPartitions(String partsDir) {
+        List<String> result = new ArrayList<String>();
+        String rawList = runRootCommand("ls -L \"" + partsDir + "\"");
+        if (rawList == null || rawList.trim().isEmpty()) {
+            return result;
+        }
+        String[] lines = rawList.split("\\r?\\n");
+        for (String line : lines) {
+            String trimmed = line.trim();
+            if (!trimmed.isEmpty()) {
+                result.add(trimmed);
             }
-        }).start();
+        }
+        return result;
     }
 
-    private void zipFilesTurbo(List<File> files, File zipFile, boolean fastStore) throws Exception {
-        byte[] buffer = new byte[524288];
-        FileOutputStream fos = new FileOutputStream(zipFile);
-        BufferedOutputStream bos = new BufferedOutputStream(fos, 524288);
-        ZipOutputStream zos = new ZipOutputStream(bos);
+    private void writeDeviceMetadata(File sessionDir, String partsDir, int partCount) {
+        File metaFile = new File(sessionDir, "device_info.txt");
+        StringBuilder metaBuilder = new StringBuilder();
+        metaBuilder.append("Manufacturer: ").append(Build.MANUFACTURER).append("\n");
+        metaBuilder.append("Brand: ").append(Build.BRAND).append("\n");
+        metaBuilder.append("Model: ").append(Build.MODEL).append("\n");
+        metaBuilder.append("Device: ").append(Build.DEVICE).append("\n");
+        metaBuilder.append("Android Release: ").append(Build.VERSION.RELEASE).append("\n");
+        metaBuilder.append("SDK Int: ").append(Build.VERSION.SDK_INT).append("\n");
+        metaBuilder.append("Partitions Dir: ").append(partsDir).append("\n");
+        metaBuilder.append("Partition Count: ").append(partCount).append("\n");
+
+        FileOutputStream fos = null;
         try {
-            zos.setMethod(fastStore ? ZipOutputStream.STORED : ZipOutputStream.DEFLATED);
-            if (!fastStore) {
-                zos.setLevel(1);
+            fos = new FileOutputStream(metaFile);
+            fos.write(metaBuilder.toString().getBytes(StandardCharsets.UTF_8));
+            fos.flush();
+            appendLog("Saved metadata: " + metaFile.getName());
+        } catch (IOException e) {
+            appendLog("Warning: Could not write device_info.txt: " + e.getMessage());
+        } finally {
+            if (fos != null) {
+                try {
+                    fos.close();
+                } catch (IOException ignored) {
+                }
+            }
+        }
+    }
+
+    private void createZipArchive(File sourceFolder, File zipFile, boolean storeOnly) throws IOException {
+        File[] files = sourceFolder.listFiles();
+        if (files == null) {
+            return;
+        }
+        ZipOutputStream zos = null;
+        try {
+            zos = new ZipOutputStream(new BufferedOutputStream(new FileOutputStream(zipFile)));
+            if (storeOnly) {
+                zos.setLevel(0);
+            } else {
+                zos.setLevel(6);
             }
 
-            for (File file : files) {
-                appendLog("[ZIP] حزم: " + file.getName());
-                ZipEntry entry = new ZipEntry(file.getName());
+            byte[] buffer = new byte[65536];
+            for (File f : files) {
+                if (f.isFile()) {
+                    ZipEntry entry = new ZipEntry(f.getName());
+                    zos.putNextEntry(entry);
 
-                if (fastStore) {
-                    long fileSize = file.length();
-                    entry.setSize(fileSize);
-                    entry.setCompressedSize(fileSize);
-                    entry.setCrc(computeCrc32Fast(file, buffer));
-                }
-
-                zos.putNextEntry(entry);
-
-                FileInputStream fis = new FileInputStream(file);
-                BufferedInputStream bis = new BufferedInputStream(fis, 524288);
-                try {
-                    int len;
-                    while ((len = bis.read(buffer)) > 0) {
-                        zos.write(buffer, 0, len);
+                    BufferedInputStream bis = null;
+                    try {
+                        bis = new BufferedInputStream(new FileInputStream(f), 65536);
+                        int read;
+                        while ((read = bis.read(buffer)) != -1) {
+                            zos.write(buffer, 0, read);
+                        }
+                    } finally {
+                        if (bis != null) {
+                            bis.close();
+                        }
                     }
                     zos.closeEntry();
-                } finally {
-                    bis.close();
                 }
             }
+            zos.finish();
+            zos.flush();
         } finally {
-            zos.close();
-        }
-    }
-
-    private long computeCrc32Fast(File file, byte[] buffer) throws Exception {
-        java.util.zip.CRC32 crc = new java.util.zip.CRC32();
-        FileInputStream fis = new FileInputStream(file);
-        BufferedInputStream bis = new BufferedInputStream(fis, 524288);
-        try {
-            int len;
-            while ((len = bis.read(buffer)) > 0) {
-                crc.update(buffer, 0, len);
+            if (zos != null) {
+                try {
+                    zos.close();
+                } catch (IOException ignored) {
+                }
             }
-        } finally {
-            bis.close();
         }
-        return crc.getValue();
     }
 
     private String runRootCommand(String command) {
+        Process process = null;
+        DataOutputStream os = null;
+        BufferedReader reader = null;
         StringBuilder output = new StringBuilder();
         try {
-            Process process = Runtime.getRuntime().exec("su");
-            DataOutputStream os = new DataOutputStream(process.getOutputStream());
-            os.writeBytes(command + "
-");
-            os.writeBytes("exit
-");
+            process = Runtime.getRuntime().exec("su");
+            os = new DataOutputStream(process.getOutputStream());
+            os.writeBytes(command + "\n");
+            os.writeBytes("exit\n");
             os.flush();
 
-            BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()));
+            reader = new BufferedReader(new InputStreamReader(process.getInputStream()));
             String line;
             while ((line = reader.readLine()) != null) {
-                output.append(line).append("
-");
+                output.append(line).append("\n");
             }
             process.waitFor();
+            return output.toString().trim();
         } catch (Exception e) {
             return null;
+        } finally {
+            if (reader != null) {
+                try {
+                    reader.close();
+                } catch (IOException ignored) {
+                }
+            }
+            if (os != null) {
+                try {
+                    os.close();
+                } catch (IOException ignored) {
+                }
+            }
+            if (process != null) {
+                process.destroy();
+            }
         }
-        return output.toString();
+    }
+
+    private void updateStatus(final String status) {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                tvStatus.setText(status);
+            }
+        });
     }
 
     private void appendLog(final String text) {
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
-                tvLog.append(text + "
-");
+                tvLog.append(text + "\n");
             }
         });
     }
 
-    private void finishUI() {
+    private void setUiRunning(final boolean running) {
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
-                btnStartDump.setEnabled(true);
-                progressBar.setVisibility(View.GONE);
+                btnStartDump.setEnabled(!running);
+                etOutputDir.setEnabled(!running);
+                etThreads.setEnabled(!running);
+                cbTurboStore.setEnabled(!running);
+                cbCreateZip.setEnabled(!running);
+                progressBar.setIndeterminate(running);
             }
         });
+    }
+
+    private void finishProcess() {
+        isRunning = false;
+        setUiRunning(false);
     }
 }

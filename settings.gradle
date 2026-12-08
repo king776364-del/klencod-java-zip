@@ -1,2 +1,2 @@
-rootProject.name = "RomDumperTurbo"
+rootProject.name = "RomDumper"
 include ':app'

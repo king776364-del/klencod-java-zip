@@ -1,81 +1,98 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:orientation="vertical"
-    android:padding="16dp">
+    android:fillViewport="true">
 
-    <TextView
-        android:id="@+id/tvDeviceInfo"
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="الجهاز: جاري الفحص..."
-        android:textSize="14sp"
-        android:paddingBottom="6dp" />
+        android:orientation="vertical"
+        android:padding="16dp">
 
-    <TextView
-        android:id="@+id/tvRootStatus"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="حالة الروت: جاري الفحص..."
-        android:textSize="16sp"
-        android:textStyle="bold"
-        android:paddingBottom="10dp" />
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/app_name"
+            android:textSize="22sp"
+            android:textStyle="bold"
+            android:paddingBottom="12dp" />
 
-    <CheckBox
-        android:id="@+id/cbIncludeSuper"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="تضمين قسم super (النظام الكامل)"
-        android:checked="true" />
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Output Directory:"
+            android:textStyle="bold" />
 
-    <CheckBox
-        android:id="@+id/cbIncludeMeta"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="تضمين ملف معلومات الجهاز ومخطط الأقسام (device_info.txt)"
-        android:checked="true" />
+        <EditText
+            android:id="@+id/etOutputDir"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="/storage/emulated/0/RomDump"
+            android:inputType="text"
+            android:layout_marginBottom="10dp" />
 
-    <CheckBox
-        android:id="@+id/cbFastStore"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="وضع التوربو الفائق للضغط (حفظ سريع جداً بدون ضغط بطيء)"
-        android:checked="true" />
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Parallel Threads (1 - 16):"
+            android:textStyle="bold" />
 
-    <Button
-        android:id="@+id/btnStartDump"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="10dp"
-        android:text="استخراج الروم بسرعة توربو وضغطه ZIP" />
+        <EditText
+            android:id="@+id/etThreads"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="4"
+            android:inputType="number"
+            android:layout_marginBottom="10dp" />
 
-    <ProgressBar
-        android:id="@+id/progressBar"
-        style="?android:attr/progressBarStyleHorizontal"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="10dp"
-        android:indeterminate="true"
-        android:visibility="gone" />
+        <CheckBox
+            android:id="@+id/cbTurboStore"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Turbo Store (Fast Uncompressed ZIP)"
+            android:checked="true" />
 
-    <ScrollView
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1"
-        android:layout_marginTop="10dp"
-        android:background="#121212"
-        android:padding="8dp">
+        <CheckBox
+            android:id="@+id/cbCreateZip"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Create ZIP Archive After Dump"
+            android:checked="true"
+            android:layout_marginBottom="12dp" />
+
+        <Button
+            android:id="@+id/btnStartDump"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Start ROM Dump"
+            android:layout_marginBottom="12dp" />
+
+        <ProgressBar
+            android:id="@+id/progressBar"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="8dp" />
+
+        <TextView
+            android:id="@+id/tvStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Idle"
+            android:textStyle="bold"
+            android:layout_marginBottom="8dp" />
 
         <TextView
             android:id="@+id/tvLog"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:fontFamily="monospace"
-            android:textColor="#00E676"
+            android:layout_height="260dp"
+            android:background="#111111"
+            android:textColor="#E0E0E0"
             android:textSize="12sp"
-            android:text="وضع التوربو جاهز لأقصى سرعة...
-" />
-    </ScrollView>
+            android:padding="10dp"
+            android:scrollbars="vertical"
+            android:textIsSelectable="true" />
 
-</LinearLayout>
+    </LinearLayout>
+</ScrollView>
